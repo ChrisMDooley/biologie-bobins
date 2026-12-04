@@ -182,6 +182,16 @@ with sync_playwright() as p:
             pg.screenshot(path=os.path.join(OUT, '30-exam-result.png'))
         elif mn == 20:
             pg.evaluate('window.__bioExam.ws.forEach((w, i) => { if (i % 2) w.fillRight(); else w.fillWrong(); })')
+            # right/wrong right after each task: task 1 (wrong) via "Prüfen", task 2 (right) via "Weiter"
+            pg.locator('.exam-check').click(); pg.wait_for_timeout(80)
+            v1 = pg.inner_text('.exam-verdict')
+            check(('falsch' in v1 or 'Teilweise' in v1) or 'Musterlösung' in v1, 'exam: verdict right after task 1', v1[:120])
+            check(pg.locator('.exam-nav .nb').first.get_attribute('class').find(' no') >= 0 or 'Musterlösung' in v1, 'exam nav marks task 1 wrong')
+            btn(pg, 'Weiter ›'); pg.wait_for_timeout(60)
+            btn(pg, 'Weiter ›'); pg.wait_for_timeout(80)
+            v2 = pg.inner_text('.exam-verdict')
+            check('Richtig' in v2 or 'Musterlösung' in v2, 'exam: "Weiter" on an answered task shows its verdict first', v2[:120])
+            pg.screenshot(path=os.path.join(OUT, '29-exam-verdict.png'), full_page=True)
             btn(pg, 'Abgeben'); pg.wait_for_selector('.exam-res')
             check('Das solltest du noch üben' in pg.inner_text('.exam-res'), 'weak topics identified after a mixed exam')
             # honest self-check on written answers changes the points

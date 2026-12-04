@@ -182,21 +182,49 @@
       clock.classList.toggle('low', left < 120);
       if (!left && !done) submit(true);
     }
-    function draw() {
+    // right/wrong after each task (Chris, 4.12.2026): "Prüfen" (or "Weiter" on an answered task) grades it at once
+    var checked = {};
+    function checkCur() {
+      var w = ws[i];
+      if (checked[i] || done) return false;
+      if (!w.answered()) return false;
+      if (w.selfCheck) { w.startCheck(function () {}); checked[i] = 'self'; }
+      else { var r = w.grade(); checked[i] = r; w.show(r, true); w.lock(); }
+      draw(true);
+      return true;
+    }
+    function verdictBox(k) {
+      var c = checked[k], q = qs[k], w = ws[k];
+      if (!c) return null;
+      if (c === 'self') return h('div', { class: 'feedback info exam-verdict' }, [h('p', { text: 'Vergleiche mit der Musterlösung und hake ehrlich ab, was du auch geschrieben hast.' })]);
+      var full = c.score >= 0.999, part = !full && c.score > 0;
+      return h('div', { class: 'feedback exam-verdict ' + (full ? 'ok' : part ? 'part' : 'no') }, [
+        h('p', { class: 'fb-title', text: full ? '✓ Richtig!' : part ? '◐ Teilweise richtig (' + (Math.round(c.score * c.max * 2) / 2 + '').replace('.', ',') + ' von ' + c.max + ' P.)' : '✗ Leider falsch.' }),
+        full ? null : h('pre', { class: 'solution', text: w.solution() }),
+        spellingBox(c.spelling || []),
+        q.why ? h('p', { class: 'why', rich: '**Warum?** ' + q.why }) : null]);
+    }
+    function draw(keepScroll) {
       holder.innerHTML = '';
       var q = qs[i], w = ws[i];
       holder.appendChild(h('p', { class: 'exam-meta', text: 'Aufgabe ' + (i + 1) + ' von ' + qs.length + ' · ' + w.max + (w.max === 1 ? ' Punkt' : ' Punkte') }));
       holder.appendChild(w.el);
+      if (checked[i]) holder.appendChild(verdictBox(i));
+      else holder.appendChild(h('div', { class: 'row' }, [h('button', { class: 'btn primary exam-check', type: 'button', text: 'Prüfen ✓', onclick: function () {
+        if (!checkCur()) { var m = holder.querySelector('.exam-hint') || holder.appendChild(h('p', { class: 'note exam-hint' })); m.textContent = 'Schreib oder wähle zuerst eine Antwort.'; } } })]));
       nav.innerHTML = '';
-      qs.forEach(function (x, k) { nav.appendChild(h('button', { class: 'nb' + (k === i ? ' cur' : '') + (ws[k].answered() ? ' done' : ''), type: 'button', text: String(k + 1), 'aria-label': 'Aufgabe ' + (k + 1), onclick: function () { i = k; draw(); } })); });
-      window.scrollTo(0, 0);
+      qs.forEach(function (x, k) {
+        var c = checked[k], st = !c ? '' : c === 'self' ? ' done' : c.score >= 0.999 ? ' ok' : ' no';
+        nav.appendChild(h('button', { class: 'nb' + (k === i ? ' cur' : '') + (ws[k].answered() ? ' done' : '') + st, type: 'button', text: String(k + 1), 'aria-label': 'Aufgabe ' + (k + 1), onclick: function () { i = k; draw(); } }));
+      });
+      if (!keepScroll) window.scrollTo(0, 0);
     }
     var view = h('section', { class: 'exam' }, [
       h('div', { class: 'run-head' }, [h('span', { class: 'run-title', text: '📝 Lernkontrolle (' + minutes + ' Min.)' }), clock, h('span', { class: 'run-count', text: maxPts + ' Punkte' })]),
-      h('p', { class: 'note', text: 'Wie in der echten Arbeit: Die Lösungen siehst du erst am Ende. Du kannst zwischen den Aufgaben hin und her springen.' }),
+      h('p', { class: 'note', text: 'Wie in der echten Arbeit, mit Zeit und Punkten. Nach jeder Aufgabe siehst du sofort, ob sie stimmt. Du kannst zwischen den Aufgaben hin und her springen.' }),
       nav, holder,
       h('div', { class: 'row' }, [h('button', { class: 'btn soft', type: 'button', text: '‹ Zurück', onclick: function () { if (i > 0) { i--; draw(); } } }),
-        h('button', { class: 'btn soft', type: 'button', text: 'Weiter ›', onclick: function () { if (i < qs.length - 1) { i++; draw(); } } }),
+        h('button', { class: 'btn soft', type: 'button', text: 'Weiter ›', onclick: function () { if (checkCur()) return; if (i < qs.length - 1) { i++; draw(); } } }),
         h('button', { class: 'btn primary', type: 'button', text: 'Abgeben', onclick: function () {
           var open = ws.filter(function (w) { return !w.answered(); }).length;
           if (!open) return submit(false);
@@ -212,7 +240,7 @@
 
     function submit(timeUp) {
       done = true; clearInterval(timer);
-      var res = ws.map(function (w) { return w.answered() ? w.grade() : { score: 0, ok: false, spelling: [], max: w.max, pts: 0 }; });
+      var res = ws.map(function (w, k) { return checked[k] && checked[k] !== 'self' ? checked[k] : w.answered() ? w.grade() : { score: 0, ok: false, spelling: [], max: w.max, pts: 0 }; });
       qs.forEach(function (q, k) { app.progress.record(q, res[k].score, { mode: 'test', spelling: res[k].spelling.length > 0, terms: res[k].spelling }); });
       results(timeUp, res);
     }
@@ -238,8 +266,8 @@
       var review = h('div', { class: 'review' });
       qs.forEach(function (q, k) {
         var w = ws[k], r = res[k];
-        if (w.selfCheck) { w.setTicks(r.ticks || []); w.startCheck(function () { var g = w.grade(); r.score = g.score; drawScore(); }); }
-        else { w.show(r, true); w.lock(); }
+        if (w.selfCheck) { if (checked[k] !== 'self') { w.setTicks(r.ticks || []); w.startCheck(function () { var g = w.grade(); r.score = g.score; drawScore(); }); } }
+        else if (!checked[k]) { w.show(r, true); w.lock(); }
         review.appendChild(h('div', { class: 'rv ' + (r.score >= 0.999 ? 'ok' : r.score > 0 ? 'part' : 'no') }, [
           h('p', { class: 'rv-h', text: 'Aufgabe ' + (k + 1) + ' · Lernziel ' + q.o + ' · ' + (Math.round(r.score * r.max * 2) / 2 + '').replace('.', ',') + ' / ' + r.max + ' P.' }),
           w.el, spellingBox(r.spelling),
